@@ -15,6 +15,9 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# How long a manually set heating setpoint is held (ms): 7 days.
+TEMPERATURE_HOLD_MS = 7 * 24 * 3600 * 1000
+
 
 class HemisApiClient:
     """Client for interacting with the Hemis API."""
@@ -214,7 +217,7 @@ class HemisApiClient:
         return isinstance(result, dict)
 
     async def _set_actuator_value_bulk(
-        self, it_id: str, actuator_id: str, value: float
+        self, it_id: str, actuator_id: str, value: float, duration: int = 0
     ) -> bool:
         """Fallback for itIds the per-itId path endpoint can't route to.
 
@@ -224,7 +227,7 @@ class HemisApiClient:
         here and isn't attempted.
         """
         data = {
-            "pref": {"value": value, "duration": 0},
+            "pref": {"value": value, "duration": duration},
             "actuators": [{"itId": it_id, "actuatorIds": [actuator_id]}],
         }
         result = await self._api_call(
@@ -261,7 +264,13 @@ class HemisApiClient:
         thermostat were 7.0/30.0, i.e. the valid temperature range, not a
         0.0-1.0 fraction or a duration).
         """
-        return await self._set_actuator_value(it_id, actuator_id, temperature, progressive=False)
+        # Without "duration", a setpoint is a 4 h override on the server side and
+        # then falls back to the programmed setpoint. "duration" on the bulk
+        # endpoint is in MILLISECONDS (confirmed live: 10 000 000 => back to the
+        # programmed setpoint after 10 000 s; -1 cancels the override).
+        return await self._set_actuator_value_bulk(
+            it_id, actuator_id, temperature, duration=TEMPERATURE_HOLD_MS
+        )
 
     async def _api_call(self, endpoint, method="GET", data=None, headers=None, quiet_404=False):
         """Make an API call to the Hemis API."""
